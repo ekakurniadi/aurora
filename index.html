@@ -1,0 +1,591 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover"><meta name="theme-color" content="#020710"><title>Aurora</title>
+<style>
+*{box-sizing:border-box}html,body{width:100%;height:100%;padding:0;margin:0;overflow:hidden;overscroll-behavior:none;background:#020710;color-scheme:dark}body{position:fixed;inset:0}canvas{width:100%;height:100%;display:block;position:absolute;inset:0;touch-action:none;outline:none;cursor:grab}canvas:active{cursor:grabbing}canvas:focus-visible{outline:2px solid #b5ffe2;outline-offset:-3px}aside{position:absolute;right:max(env(safe-area-inset-right,0px),18px);bottom:max(env(safe-area-inset-bottom,0px),18px);display:flex;gap:9px;z-index:1}button{display:grid;place-items:center;width:44px;height:44px;border:1px solid #d4fff434;background:#031017a6;color:#d8eee9;border-radius:50%;cursor:pointer;-webkit-tap-highlight-color:transparent;transition:background .2s,color .2s,border-color .2s}button:hover,button[aria-pressed=true]{color:#d6fff0;background:#0b2922c9;border-color:#b3fae970}button:focus-visible{outline:2px solid #c5ffef;outline-offset:4px}button svg{width:18px;height:18px;fill:none;stroke:currentColor;stroke-width:1.45;stroke-linejoin:round;stroke-linecap:round}button[aria-pressed=true] .off,button[aria-pressed=false] .on{display:none}[hidden]{display:none!important}#hint{position:absolute;width:1px;height:1px;clip-path:inset(50%);overflow:hidden;white-space:nowrap}
+</style></head><body>
+<canvas tabindex="0" role="img" aria-label="Interactive 360-degree aurora over a snowy lake" aria-describedby="hint"></canvas>
+<span id="hint">Drag to look around, pinch or scroll to zoom, or use the arrow keys and plus or minus. Press Home to reset the view.</span>
+<aside aria-label="Scene controls"><button type="button" id="sound" aria-label="Ambient sound" aria-pressed="false"><svg viewBox="0 0 24 24"><path d="M3 9v6h4l5 4V5L7 9H3Z"/><path class="off" d="m16 10 4 4m0-4-4 4"/><path class="on" d="M16 9a4 4 0 0 1 0 6m2.5-8.5a7.5 7.5 0 0 1 0 11"/></svg></button>
+<button type="button" id="full" aria-label="Fullscreen" aria-pressed="false"><svg viewBox="0 0 24 24"><path d="M9 4H4v5m11-5h5v5m0 6v5h-5M4 15v5h5"/></svg></button></aside>
+<script id="sky" type="x-shader/x-fragment">
+precision highp float;
+uniform vec2 res;
+uniform vec2 look;
+uniform float fov, time, seed;
+uniform vec3 lowerLight, middleLight, upperLight, lakeLight;
+#define PI 3.14159265
+#define TAU 6.2831853
+float h2(vec2 p){p=fract(p*vec2(.1031,.1099));p+=dot(p,p.yx+33.33);return fract((p.x+p.y)*p.x);}
+float noise(vec2 x){vec2 p=floor(x),f=fract(x);f=f*f*(3.-2.*f);return mix(mix(h2(p),h2(p+vec2(1,0)),f.x),mix(h2(p+vec2(0,1)),h2(p+1.),f.x),f.y);}
+float fb(vec2 p){return .57*noise(p)+.27*noise(p*2.07+7.)+.11*noise(p*4.39-9.)+.05*noise(p*8.37+17.);}
+vec3 starLayer(vec3 d,float k,float rarity){
+vec3 n=normalize(d);vec2 p=vec2(atan(n.x,-n.z)/TAU+.5,asin(clamp(n.y,-.9999,.9999))/PI+.5)*vec2(k,k*.55);
+vec2 id=floor(p), uv=fract(p);float r=h2(id+12.);vec2 off=vec2(h2(id+1.),h2(id+9.));vec2 q=(uv-off*.70-.15)*vec2(max(.16,sqrt(1.-n.y*n.y)),1.);
+float radius=mix(.039,.095,pow(r,11.));float b=(1.-smoothstep(0.,radius,length(q)))*step(rarity,r);
+float wink=.81+.19*sin(r*113.+time*(.51+off.x*.8));return mix(vec3(.63,.78,1.),vec3(1.,.83,.65),off.y)*b*wink*(.30+.70*pow(r,16.));}
+float ridges(float az,float band){vec2 p=vec2(cos(az),sin(az));float a=fb(p*(4.+band*2.)+band*10.);return .012+a*(.053+band*.046)+.008*sin(az*(14.+band*2.)+band);}
+// Two continuous sheets encircle the lake. Their lower edges and luminous
+// filaments share a direction in world space, even across the 360° seam.
+vec3 curtain(float az, float altitude, float t, float layer) {
+    float drift = t * (.105 - .034*layer);
+    float a = az + layer*2.35 + seed*.20;
+    float lean = .13*sin(2.*a + drift) + .095*cos(3.*a - drift*.48);
+    float x = a + lean*(altitude-.27) + .014*sin(4.*a + drift + altitude*3.);
+    float fold = x + .108*sin(3.*x + drift) + .052*cos(5.*x - drift*1.33)
+                   + .019*sin(9.*x + drift*1.79);
+    float roll = sin(3.*fold + drift*.82 + layer);
+    float sweep = sin(6.*fold - drift*1.07);
+    float edge = .241 + layer*.117 + .074*roll + .039*sweep;
+    float rise = .123 + .033*layer + .037*cos(4.*x+drift);
+    float beam = 111.*fold + 2.5*sin(23.*fold - drift*3.) + .64*sin(12.*x + drift*1.7);
+    float detail = .5 + .5*sin(beam + drift*2.3);
+    float fringe = .57 + .22*cos(46.*fold+drift*1.48) + .21*sin(179.*fold-drift);
+    float energy = .73 + .20*cos(4.*x+drift*1.04) + .07*cos(8.*fold-drift*1.48);
+    float density = .75 + .25*sin(7.*fold+.92*drift + 2.*cos(4.*x-drift));
+    energy *= density;
+    float threads = .53 + .26*detail + .26*fringe;
+    float softness = .017;
+#if AURORA_FORM == 0
+    rise *= .82;
+    threads = .61 + threads*.38;
+    edge += .016*sin(2.*x-drift);
+#elif AURORA_FORM == 1
+    edge += .029*sin(10.*fold+drift*1.4)+.009*cos(18.*fold-drift);
+    rise *= 1.18;
+    threads = .39 + .37*detail + .36*fringe;
+#elif AURORA_FORM == 2
+    rise *= 1.52;
+    float rays = detail*detail*detail;
+    threads = .37 + .82*rays + .24*fringe;
+#elif AURORA_FORM == 3
+    // Diffuse patches retain a luminous base even during a pulse minimum.
+    float pulseShape = sin(fold*10.+altitude*6.+.45*t)*cos(fold*5.-altitude*11.-.14*t);
+    edge += .033*pulseShape;
+    softness = .060;
+    energy *= .80 + .20*pulseShape + .14*sin(.46*t + 7.*fold);
+    threads = .77 + .23*fringe;
+#elif AURORA_FORM == 4
+    rise *= 1.28;
+    softness = .046;
+    threads = .42 + .50*threads;
+#endif
+    float y = altitude-edge;
+    float strand = threads * (.82+.18*sin(16.*fold+drift*2.4));
+    float below = smoothstep(-softness,softness,y);
+    float body = below*exp(-max(0.,y)/rise);
+    float hem = exp(-abs(y+.009)*88.);
+    float top = smoothstep(.005,.205,y)*exp(-max(0.,y-.115)*7.8);
+    float glow = exp(-abs(y-.028)*12.);
+    vec3 light = middleLight*(body*strand*1.84 + glow*.205)
+               + lowerLight*hem*(.40+.51*strand)
+               + upperLight*top*(.28+.64*strand);
+#if AURORA_FORM == 4
+    light += upperLight*(1.36*body*strand+.13*glow);
+#endif
+    return light*energy;
+}
+vec3 aurora(float az, float altitude, float t) {
+    if(altitude<.065 || altitude>.985) return vec3(0.);
+    float horizon = smoothstep(.065,.17,altitude)*(1.-smoothstep(.55,.915,altitude));
+    return horizon*(curtain(az,altitude,t,0.) + .54*curtain(az,altitude,t,1.));
+}
+vec3 pine(vec3 col,float az,float y,float band,float strength){
+float s=az*(96.+band*127.);float cell=floor(s),u=fract(s)-.5,r=h2(vec2(cell,band+21.));
+float z=ridges(az,band)*.55;
+float yy=(y-z+.007)/(strength*(.58+r*.74));
+float bracket=max(0.,1.-yy)*(.73+.25*cos(yy*(31.+11.*r)+r*4.));
+float crown=step(abs(u)*2.,bracket*(.43+.54*r))*step(yy,1.);
+return mix(col,vec3(.003,.008,.015)*(1.+band*.3),crown);}
+void main(){
+vec2 uv=(2.*gl_FragCoord.xy-res)/res.y;float az=look.x,el=look.y;
+vec3 F=vec3(sin(az)*cos(el),sin(el),-cos(az)*cos(el));
+vec3 R=vec3(cos(az),0.,sin(az));vec3 U=cross(R,F);
+vec3 d=normalize(F+fov*(uv.x*R+uv.y*U));float ph=atan(d.x,-d.z),y=d.y;
+float t=time+seed;
+vec3 color=mix(vec3(.016,.040,.067),vec3(.0028,.009,.032),smoothstep(-.01,.83,y));
+float night=.52+.48*cos(ph-1.9);
+color+=vec3(.019,.015,.039)*pow(max(0.,1.-abs(y-.075)*5.),3.)*night;
+if(y>0.){
+float sky=.42+.58*smoothstep(.015,.43,y);
+float gal=1.-smoothstep(.014,.26,abs(dot(d,normalize(vec3(.44,.33,.81)))));
+color+=vec3(.04,.049,.091)*gal*fb(d.xz*13.+d.y*5.)*sky*.45;
+color+=sky*(starLayer(d,284.,.81)+.52*starLayer(d,543.,.80)+.78*starLayer(d,134.,.94));
+color+=aurora(ph, y, t);
+}
+if(y<.17){
+float far=ridges(ph,1.0)*1.24+.018*(fb(d.xz*45.)-.50);
+float near=ridges(ph+.83,0.)*.76;
+float edge=.93/res.y;
+vec2 mountains=vec2(ph*230.+y*115.,y*105.);
+float stone=fb(mountains)+.26*noise(mountains*2.3);
+float snow=smoothstep(.38,.80,stone)*smoothstep(far-.062,far-.012,y);
+vec3 range=vec3(.011,.022,.043)+vec3(.13,.19,.26)*snow;
+if(y>.001){
+color=mix(color,range,1.-smoothstep(far-edge,far+edge,y));
+color=mix(color,vec3(.003,.008,.017)+vec3(.010,.012,.021)*stone,1.-smoothstep(near-edge,near+edge,y));
+if(y<.104)color=pine(color,ph,y,0.,.036);
+}
+if(y<=.006){
+float yy=max(.0008,-y+.002);
+vec2 wv=vec2(ph*27.,16./(yy+.095));float ripple=fb(wv+vec2(t*.18,t*.075));
+float shimmer=smoothstep(.32,.88,ripple+.125*cos(wv.y*1.72+6.*ripple+t*.34));
+vec3 ice=vec3(.0036,.012,.024)+vec3(.015,.031,.041)*ripple*(.46+.54*smoothstep(.04,.77,yy));
+float glint=pow(.5+.5*cos(ph*3.+t*.037),8.);
+ice+=lakeLight*glint*(.25+.75*ripple)*exp(-yy*8.)*(.36+.45*shimmer);
+// A blurred copy of the lowest sheet breaks up in the ripples.
+float reflected=.065 + yy*.94 + .19*(ripple-.5);
+ice+=curtain(ph+.07*(ripple-.5),reflected,t,0.)*(.086+.39*shimmer)*(.48+.52*ripple)*exp(-1.3*yy);
+float snowBanks=smoothstep(.75,.98,fb(vec2(ph*3.3,wv.y*.128)+7.))*smoothstep(.05,.38,yy);
+ice+=vec3(.19,.21,.25)*snowBanks*.35;
+color=mix(ice,color,smoothstep(.001,.006,y));
+}
+}
+float vign=1.-.10*min(2.,dot(uv*.62,uv*.62));
+color=pow(1.-exp(-color*vign*1.13),vec3(.82));
+color+=(h2(gl_FragCoord.xy+5.)-.5)*.007;
+gl_FragColor=vec4(max(color,0.),1.);
+}
+</script>
+<script>
+'use strict';
+// Ground-facing layers follow the observed oxygen and nitrogen emission colors:
+// https://science.nasa.gov/sun/auroras/#why-are-auroras-colorful
+// https://www.spaceweather.gov/content/aurora-tutorial?p=2
+const scenes = [
+  { form: 0, name: 'Quiet green auroral arcs',
+    lower: [0, 0, 0], middle: [.06, .96, .435], upper: [.04, .003, .007] },
+  { form: 1, name: 'Green auroral curtains with a pink-violet lower edge',
+    lower: [.73, .065, .46], middle: [.032, 1., .53], upper: [.24, .012, .185] },
+  { form: 2, name: 'Tall green auroral rays with deep red tops',
+    lower: [.13, .04, .22], middle: [.055, .93, .48], upper: [.48, .028, .073] },
+  { form: 3, name: 'Pale green pulsating auroral patches',
+    lower: [0, 0, 0], middle: [.20, .89, .62], upper: [0, 0, 0] },
+  { form: 4, name: 'A slowly shifting crimson auroral veil',
+    lower: [0, 0, 0], middle: [.014, .116, .087], upper: [.86, .044, .17] }
+];
+const selectionKey = 'aurora.scene-cycle';
+function chooseScene() {
+  let previous = -1, seen = [];
+  try {
+    const saved = JSON.parse(sessionStorage.getItem(selectionKey));
+    if (saved) {
+      previous = saved.previous;
+      seen = Array.isArray(saved.seen) ? saved.seen : [];
+    }
+  } catch {}
+  const alternatives = scenes.filter(scene => scene.form !== previous);
+  let choices = alternatives.filter(scene => !seen.includes(scene.form));
+  if (!choices.length) {
+    seen = [];
+    choices = alternatives;
+  }
+  const scene = choices[Math.floor(Math.random() * choices.length)];
+  try { sessionStorage.setItem(selectionKey, JSON.stringify({ previous: scene.form, seen: [...seen, scene.form] })); } catch {}
+  return scene;
+}
+const scene = chooseScene();
+const lakeLight = scene.middle.map((channel, index) => .115 * channel + .12 * scene.upper[index] + .035 * scene.lower[index]);
+const seed = Math.random() * 17, startYaw = (Math.random() - .5) * .42;
+const clamp = (x, a, b) => Math.max(a, Math.min(b, x));
+let c = document.querySelector('canvas');
+let yaw = startYaw, pitch = .31, focal = .65, time = 0, last = 0;
+const preference = matchMedia('(prefers-reduced-motion: reduce)');
+let motion = !preference.matches;
+preference.addEventListener?.('change',()=>{ motion=!preference.matches; vel=[0,0]; last=0; queue(); });
+c.setAttribute('aria-label', `${scene.name} over a snowy lake. Interactive 360-degree view.`);
+let renderer,raf=0,scale=1,slow=0,fast=0,points=new Map(),vel=[0,0];
+let basic=false, struggling=0;
+const contextOptions={alpha:false,antialias:false,depth:false,stencil:false,failIfMajorPerformanceCaveat:true};
+function webgl(){
+const gl=c.getContext('webgl',contextOptions);
+if(!gl)return false;
+// Some browsers accept a software GL context even with the caveat flag.
+const info=gl.getExtension('WEBGL_debug_renderer_info');
+if(info && /swiftshader|llvmpipe|softpipe|software rasterizer|basic render driver/i.test(gl.getParameter(info.UNMASKED_RENDERER_WEBGL)))return false;
+const compile=(type,source)=>{const s=gl.createShader(type);gl.shaderSource(s,source);gl.compileShader(s);if(!gl.getShaderParameter(s,gl.COMPILE_STATUS))throw Error(gl.getShaderInfoLog(s));return s;};
+try{
+const p=gl.createProgram();gl.attachShader(p,compile(gl.VERTEX_SHADER,'attribute vec2 xy;void main(){gl_Position=vec4(xy,0.,1.);}'));
+const fragment = `#define AURORA_FORM ${scene.form}\n${document.querySelector('#sky').textContent}`;
+gl.attachShader(p,compile(gl.FRAGMENT_SHADER,fragment));
+gl.linkProgram(p);if(!gl.getProgramParameter(p,gl.LINK_STATUS))throw Error(gl.getProgramInfoLog(p));gl.useProgram(p);
+const v=gl.createBuffer();gl.bindBuffer(gl.ARRAY_BUFFER,v);gl.bufferData(gl.ARRAY_BUFFER,new Float32Array([-1,-1,3,-1,-1,3]),gl.STATIC_DRAW);
+const a=gl.getAttribLocation(p,'xy');gl.enableVertexAttribArray(a);gl.vertexAttribPointer(a,2,gl.FLOAT,false,0,0);
+const loc=Object.fromEntries(['res','look','fov','time','seed','lowerLight','middleLight','upperLight','lakeLight'].map(k=>[k,gl.getUniformLocation(p,k)]));
+gl.uniform1f(loc.seed,seed);
+gl.uniform3fv(loc.lowerLight,scene.lower);gl.uniform3fv(loc.middleLight,scene.middle);
+gl.uniform3fv(loc.upperLight,scene.upper);gl.uniform3fv(loc.lakeLight,lakeLight);
+basic=false;
+renderer=()=>{gl.viewport(0,0,c.width,c.height);gl.uniform2f(loc.res,c.width,c.height);gl.uniform2f(loc.look,yaw,pitch);gl.uniform1f(loc.fov,focal);gl.uniform1f(loc.time,time);gl.drawArrays(gl.TRIANGLES,0,3);};return true;
+}catch(e){console.warn('Using portable sky renderer.',e.message);return false;}
+}
+// The portable scene keeps a detailed, still landscape behind a smaller
+// animated light buffer. Only camera movement invalidates the scenery.
+function backdrop(surface) {
+  const ctx=surface.getContext('2d',{alpha:false,willReadFrequently:true});
+  const stars=Array.from({length:3900},()=>[Math.random()*2*Math.PI,Math.random()*1.37,Math.random()]);
+  let lastView=[];
+  return (w,h)=>{
+    const view=[w,h,yaw,pitch,focal];
+    if(view.every((n,i)=>n===lastView[i]))return;
+    lastView=view;
+    if(surface.width!==w)surface.width=w;
+    if(surface.height!==h)surface.height=h;
+    const pixels=h/(2*focal), level=a=>h*.5-Math.tan(a-pitch)*pixels;
+    const horizon=level(0);
+    const sky=ctx.createLinearGradient(0,0,0,h);
+    sky.addColorStop(0,'#020616');
+    sky.addColorStop(.7,'#0d1a29');
+    sky.addColorStop(1,'#0b1126');
+    ctx.fillStyle=sky;
+    ctx.fillRect(0,0,w,h);
+    ctx.fillStyle='#e4f7ff';
+    for(const [a,alt,b] of stars){
+      const az=a-yaw;
+      if(Math.cos(az)<0)continue;
+      const x=w/2+Math.tan(az)*pixels;
+      if(x<0||x>w||alt-pitch>1.55)continue;
+      const r=.53+1.2*b**6;
+      ctx.globalAlpha=.24+.72*b;
+      ctx.fillRect(x,level(alt),r,r);
+    }
+    ctx.globalAlpha=1;
+    if(horizon>h+pixels*.32)return;
+    const snow=ctx.createLinearGradient(0,horizon-.18*pixels,0,horizon-.01*pixels);
+    snow.addColorStop(0,'#677b96');
+    snow.addColorStop(.68,'#1b293f');
+    snow.addColorStop(1,'#091323');
+    // Periodic ridges meet at the panorama seam.
+    for(let i=0;i<w;i++){
+      const az=yaw+Math.atan((i-w*.5)/pixels);
+      const a=az+seed;
+      const rock=Math.sin(107*a)+.6*Math.cos(242*a)+.47*Math.sin(511*a);
+      const ridge=.098+.037*Math.sin(7*a)+.021*Math.cos(15*a)+.011*Math.cos(39*a)+.008*rock;
+      const top=level(ridge),near=level(.036+.015*Math.cos(11*a)+.007*Math.sin(29*a)+.002*rock);
+      ctx.fillStyle=snow;
+      ctx.fillRect(i,top,1,horizon-top);
+      ctx.fillStyle='#060e1ee0';
+      const ledge=top+pixels*(.012+.007*rock+.008*Math.sin(82*a));
+      ctx.fillRect(i,ledge,1,horizon-ledge);
+      ctx.fillStyle='#030916';
+      ctx.fillRect(i,near,1,horizon-near);
+      const cell=az*330/Math.PI;
+      const tree=(1-Math.abs((cell%1+1)%1-.5)*2)*(.76+.31*Math.cos(Math.floor(cell)*Math.PI*228/330));
+      ctx.fillStyle='#020610';
+      ctx.fillRect(i,near-.025*tree*pixels,1,horizon-near+.025*tree*pixels);
+    }
+    const water=ctx.createLinearGradient(0,horizon,0,horizon+.41*pixels);
+    water.addColorStop(0,'#081721');
+    water.addColorStop(1,'#020914');
+    ctx.fillStyle=water;
+    ctx.fillRect(0,horizon,w,h);
+    ctx.fillStyle='#02071366';
+    for(let y=horizon;y<h;y+=2)ctx.fillRect(0,y,w,.8+.2*Math.sin(y*63));
+  };
+}
+function portable(surface) {
+  basic=true;
+  const options={alpha:false,willReadFrequently:true};
+  const ctx=surface.getContext('2d',options);
+  const base=document.createElement('canvas'),landscape=backdrop(base);
+  const light=document.createElement('canvas'),brush=light.getContext('2d',options);
+  const {form,lower,middle,upper}=scene;
+  // Store the color gradient once. Columns need only a height, a lower
+  // edge and a brightness to draw an entire ray of light.
+  const profile=new Float32Array(512*3);
+  for(let i=0;i<512;i++){
+    const y=i/440-.14;
+    const softness=form===3?.075:form===4?.065:.035;
+    const glow=Math.exp(-Math.abs(y)*5.5);
+    const body=clamp(.5+.5*y/softness,0,1)*Math.exp(-Math.max(0,y)*3);
+    const hem=Math.exp(-Math.abs(y+.013)*35);
+    const crown=clamp(y*4,0,1)*Math.exp(-Math.max(0,y-.25)*4);
+    for(let j=0;j<3;j++){
+      const value=middle[j]*(body*1.2+.21*glow)+lower[j]*hem*.74+
+        upper[j]*(.48*crown+(form===4?body*1.45+.18*glow:0));
+      profile[i*3+j]=200*Math.pow(value,.81)*clamp((1-y)*7,0,1)*clamp((y+.14)*14,0,1);
+    }
+  }
+  let image,columns;
+  renderer=()=>{
+    const {width,height}=surface;
+    landscape(width,height);
+    ctx.drawImage(base,0,0);
+    const density=Math.min(1,Math.sqrt(103000/(width*height)));
+    const w=Math.max(1,Math.round(width*density)), h=Math.max(1,Math.round(height*density));
+    const pixels=h/(2*focal), pad=Math.ceil(w*.18+h*.12)+2;
+    if(light.width!==w || light.height!==h || !image){
+      light.width=w; light.height=h;
+      image=brush.createImageData(w,h);
+      columns=new Float32Array(3*(w+pad*2));
+    }
+    const rgba=image.data;
+    rgba.fill(0);
+    for(let i=3;i<rgba.length;i+=4)rgba[i]=255;
+    const t=time+seed,horizon=h*.5+Math.tan(pitch)*pixels;
+    for(let layer=0;layer<2;layer++){
+      const phase=t*(.105-.034*layer);
+      for(let i=-pad;i<w+pad;i++){
+        const a=yaw+Math.atan((i-w*.5)/pixels)+layer*2.35+seed*.20;
+        const fold=a+.108*Math.sin(3*a+phase)+.052*Math.cos(5*a-phase*1.33)+.019*Math.sin(9*a+phase*1.79);
+        const ripple=Math.sin(10*fold+phase*1.4);
+        const edge=.239+layer*.112+.071*Math.sin(3*fold+phase*.82+layer)
+          +.034*Math.sin(6*fold-phase*1.07)+(form===1?.029*ripple:0);
+        const ray=.5+.5*Math.sin(fold*111+2.5*Math.sin(fold*23-phase*3)+phase*2.3);
+        const fringe=.5+.5*Math.cos(fold*46+phase*1.4);
+        const rise=(.40+.08*layer+.079*Math.sin(a*6+phase))*(form===2?1.32:1);
+        const energy=.82+.18*Math.sin(4*a+phase);
+        const intensity=form===0?.64+.12*ray:form===1?.39+.32*ray+.15*fringe:
+          form===2?.35+.61*ray**3:form===3?.62+.17*Math.sin(.5*t+fold*7):.68+.16*ray;
+        const k=(i+pad)*3;
+        columns[k]=edge;
+        columns[k+1]=440/rise;
+        columns[k+2]=intensity*(1-.43*layer)*(.91+.09*ripple)*energy;
+      }
+      const lean=.12*Math.sin(2*yaw+phase+seed);
+      for(let row=0;row<h;row++){
+        const altitude=pitch+Math.atan((h*.5-row)/pixels);
+        if(altitude<.071)break;
+        if(altitude>1.05)continue;
+        const opening=.36*(altitude-.28);
+        const start=pad+opening*w*.5+lean*(altitude-.28)*h;
+        const gain=clamp((altitude-.071)*13,0,1);
+        for(let x=0,k=row*w*4;x<w;x++,k+=4){
+          const pos=start+x*(1-opening),left=pos|0,col=left*3,f=pos-left;
+          const edge=columns[col]+f*(columns[col+3]-columns[col]);
+          const slope=columns[col+1]+f*(columns[col+4]-columns[col+1]);
+          const n=((altitude-edge)*slope+61.6)|0;
+          if(n<0||n>=512)continue;
+          const alpha=gain*(columns[col+2]+f*(columns[col+5]-columns[col+2]));
+          rgba[k]+=profile[n*3]*alpha;
+          rgba[k+1]+=profile[n*3+1]*alpha;
+          rgba[k+2]+=profile[n*3+2]*alpha;
+        }
+      }
+    }
+    // Shifting, broken reflections sampled from the same sky.
+    for(let y=Math.max(0,Math.ceil(horizon));y<h;y++){
+      const depth=(y-horizon)/pixels, phase=14/(depth+.095);
+      const shift=Math.sin(phase*.81+t*.66);
+      const source=Math.floor(horizon-(depth+.06+.08*shift)*pixels);
+      if(source<0||source>=Math.min(horizon,h))continue;
+      const strength=(.22+.18*Math.cos(phase*2.6+t*.81))*Math.exp(-1.7*depth);
+      const offset=Math.round(shift*pixels*.028);
+      for(let x=0,k=y*w*4;x<w;x++,k+=4){
+        const src=(source*w+clamp(x+offset,0,w-1))*4;
+        const alpha=strength*(.63+.37*Math.sin(x*.122+phase+t*.44));
+        rgba[k]=rgba[src]*alpha;
+        rgba[k+1]=rgba[src+1]*alpha;
+        rgba[k+2]=rgba[src+2]*alpha;
+      }
+    }
+    brush.putImageData(image,0,0);
+    ctx.globalCompositeOperation='lighter';
+    ctx.drawImage(light,0,0,width,height);
+    ctx.globalCompositeOperation='source-over';
+  };
+}
+
+let fallback, resizePending=false;
+if (!webgl()) {
+  const fresh = c.cloneNode();
+  c.replaceWith(fresh);
+  c = fresh;
+  portable(c);
+}
+function setSize() {
+  const w = Math.max(c.clientWidth,1), h = Math.max(c.clientHeight,1);
+  const density = Math.min(devicePixelRatio || 1, 1.75, Math.sqrt((basic?880000:1250000)/(w*h)), 1920/Math.max(w,h))*scale;
+  const width=Math.max(1, Math.round(w*density)), height=Math.max(1, Math.round(h*density));
+  for (const surface of fallback ? [c, fallback] : [c]) {
+    if (surface.width !== width) surface.width = width;
+    if (surface.height !== height) surface.height = height;
+  }
+}
+function queue() {
+  if (!raf && !document.hidden) raf=requestAnimationFrame(draw);
+}
+// The lit band remains within the lens at both limits, including after zooming.
+function tilt(value) {
+  const half = Math.atan(focal);
+  return clamp(value, .30 - .58*half, .34 + .52*half);
+}
+function draw(now) {
+  raf=0;
+  // Resizing clears a canvas, so resize and draw in the same frame.
+  if (resizePending) {
+    setSize();
+    resizePending=false;
+  }
+  const gap = last ? now-last : 16.67;
+  const dt = clamp(gap,0,66.7)*.001;
+  last=now;
+  if (motion) {
+    time+=dt;
+    if (!points.size) {
+      const damping=Math.exp(-5.6*dt);
+      yaw+=vel[0]*(1-damping)/5.6;
+      pitch=tilt(pitch+vel[1]*(1-damping)/5.6);
+      vel[0]*=damping;
+      vel[1]*=damping;
+    }
+    // Downshift after sustained missed frames. Recover more slowly to avoid
+    // continually changing resolution when the device is near its limit.
+    struggling = gap>51 && scale<=.42 ? struggling+1 : 0;
+    if (!basic && struggling>=6) {
+      useCanvas();
+    } else if (gap>26) {
+      fast=0;
+      slow+=gap>60?3:1;
+      if (slow>=9 && scale>.42) {
+        scale=Math.max(.42,scale*.82);
+        slow=0;
+        setSize();
+      }
+    } else {
+      slow=Math.max(0,slow-1);
+      fast=gap<19?fast+1:0;
+      if (fast>=180 && scale<1) {
+        scale=Math.min(1,scale*1.07);
+        fast=0;
+        setSize();
+      }
+    }
+    queue();
+  }
+  yaw%=2*Math.PI;
+  renderer();
+}
+function zoom(x) {
+  focal=clamp(focal*x,.24,1.04);
+  pitch=tilt(pitch);
+  vel=[0,0];
+  queue();
+}
+function reset() {
+  yaw=startYaw; pitch=.31; focal=.65; vel=[0,0];
+  queue();
+}
+const factor=()=>2*focal/Math.max(c.clientHeight,280);
+c.addEventListener('pointerdown',e=>{
+  if(e.pointerType==='mouse'&&e.button!==0)return;
+  c.setPointerCapture(e.pointerId);
+  points.set(e.pointerId,[e.clientX,e.clientY,e.timeStamp]);
+  vel=[0,0];
+});
+c.addEventListener('pointermove',e=>{
+  const before=points.get(e.pointerId);
+  if(!before)return;
+  const next=[e.clientX,e.clientY,e.timeStamp];
+  if(points.size===1){
+    const f=factor(), dx=(before[0]-next[0])*f, dy=(next[1]-before[1])*f;
+    yaw+=dx;
+    pitch=tilt(pitch+dy);
+    const speed=260/clamp(next[2]-before[2],6,70);
+    vel=[clamp(dx*speed,-2.1,2.1),clamp(dy*speed,-1.65,1.65)];
+  } else {
+    const other=[...points].find(q=>q[0]!==e.pointerId)[1];
+    const len=p=>Math.hypot(p[0]-other[0],p[1]-other[1]);
+    const old=len(before), distance=len(next);
+    if(old>5&&distance>5)zoom(old/distance);
+  }
+  points.set(e.pointerId,next);
+  queue();
+});
+for(const type of ['pointerup','pointercancel','lostpointercapture'])c.addEventListener(type,e=>{
+  const point=points.get(e.pointerId);
+  if(!point)return;
+  if(e.type!=='pointerup'||e.timeStamp-point[2]>70)vel=[0,0];
+  points.delete(e.pointerId);
+  queue();
+});
+c.addEventListener('wheel',e=>{
+  if(e.ctrlKey||e.metaKey)return;
+  e.preventDefault();
+  zoom(Math.exp(clamp(e.deltaY,-140,140)*.002));
+},{passive:false});
+c.addEventListener('dblclick',reset);
+c.addEventListener('keydown',e=>{
+  switch(e.key){
+    case 'ArrowLeft':yaw-=.12;break;
+    case 'ArrowRight':yaw+=.12;break;
+    case 'ArrowUp':pitch=tilt(pitch+.12);break;
+    case 'ArrowDown':pitch=tilt(pitch-.12);break;
+    case '+':case '=':zoom(.86);break;
+    case '-':zoom(1.16);break;
+    case 'Home':reset();break;
+    default:return;
+  }
+  vel=[0,0];
+  e.preventDefault();
+  queue();
+});
+function useCanvas() {
+  if (fallback) return;
+  fallback=document.createElement('canvas');
+  fallback.setAttribute('aria-hidden','true');
+  fallback.style.pointerEvents='none';
+  c.after(fallback);
+  portable(fallback);
+  scale=1;
+  slow=fast=struggling=0;
+  setSize();
+}
+c.addEventListener('webglcontextlost',e=>{
+  e.preventDefault();
+  useCanvas();
+  renderer();
+  queue();
+});
+c.addEventListener('webglcontextrestored',()=>{
+  if(webgl()){
+    setSize();
+    renderer();
+    fallback?.remove();
+    fallback=null;
+    queue();
+  }
+});
+new ResizeObserver(()=>{resizePending=true;queue();}).observe(c);
+setSize();
+renderer();
+queue();
+const full=document.querySelector('#full');
+if(!document.fullscreenEnabled)full.hidden=true;
+full.onclick=async()=>{try{if(document.fullscreenElement)await document.exitFullscreen();else await document.documentElement.requestFullscreen();}catch{}};
+document.addEventListener('fullscreenchange',()=>full.setAttribute('aria-pressed',String(!!document.fullscreenElement)));
+const sound=document.querySelector('#sound'), Audio=window.AudioContext||window.webkitAudioContext;
+let audio,master,playing=false,stopper=0,generation=0;
+if(!Audio)sound.hidden=true;
+function pad(){
+if(audio?.state==='closed')audio=null;
+if(!audio){
+audio=new Audio();master=audio.createGain();master.gain.value=0;
+const filter=audio.createBiquadFilter();filter.type='lowpass';filter.frequency.value=960;
+const secs=3.5,n=Math.floor(audio.sampleRate*secs),rev=audio.createConvolver(), ir=audio.createBuffer(2,n,audio.sampleRate);
+for(let ch=0;ch<2;ch++){const arr=ir.getChannelData(ch);for(let i=0;i<n;i++)arr[i]=(Math.random()*2-1)*(1-i/n)**3;}
+rev.buffer=ir;const wet=audio.createGain(),dry=audio.createGain();wet.gain.value=.61;dry.gain.value=.39;
+filter.connect(dry).connect(master);filter.connect(rev).connect(wet).connect(master);master.connect(audio.destination);
+audio.bus=filter;
+}
+}
+const chords=[[55,82.41,110,130.81,164.81],[49,73.42,98,123.47,146.83],[43.65,65.41,87.31,110,130.81],[48.999,73.42,98,116.54,146.83]];
+function chordsFrom(start,index,token){
+if(!playing||token!==generation)return;
+const chord=chords[index%chords.length];
+chord.forEach((freq,i)=>{
+const amp=audio.createGain(),o=audio.createOscillator(),o2=audio.createOscillator(),mix=audio.createGain(),pan=audio.createStereoPanner?audio.createStereoPanner():null;
+o.type='sine';o.frequency.value=freq;o2.type='triangle';o2.frequency.value=freq*2;o2.detune.value=i%2?-6:5;mix.gain.value=.145;
+amp.gain.setValueAtTime(0,start);amp.gain.linearRampToValueAtTime(i===0?.095:.048,start+3.2+i*.28);amp.gain.linearRampToValueAtTime(0,start+12.8);
+o.connect(amp);o2.connect(mix).connect(amp);if(pan){pan.pan.value=(i-2)*.19;amp.connect(pan).connect(audio.bus);}else amp.connect(audio.bus);
+o.start(start);o2.start(start+.12);o.stop(start+13);o2.stop(start+13);
+});
+stopper=setTimeout(()=>chordsFrom(audio.currentTime+.075,index+1,token),9450);
+}
+async function audioToggle(){
+if(!playing){try{pad();await audio.resume();playing=true;generation++;master.gain.setTargetAtTime(.16,audio.currentTime,.55);chordsFrom(audio.currentTime+.08,0,generation);}catch{playing=false;}}
+else{playing=false;generation++;clearTimeout(stopper);master.gain.setTargetAtTime(0,audio.currentTime,.18);}
+sound.setAttribute('aria-pressed',String(playing));
+}
+sound.onclick=audioToggle;
+document.addEventListener('visibilitychange',()=>{if(document.hidden){if(raf)cancelAnimationFrame(raf);raf=0;if(audio&&playing){generation++;clearTimeout(stopper);audio.suspend();}}else{last=0;queue();if(audio&&playing){const token=++generation;audio.resume().then(()=>chordsFrom(audio.currentTime+.1,0,token)).catch(()=>{});}}});
+</script></body></html>
